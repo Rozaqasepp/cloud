@@ -1,0 +1,61 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+async function readRootFile(relPath) {
+  return fs.readFile(path.join(root, relPath), 'utf8');
+}
+
+describe('Container & Reverse Proxy Infrastructure', () => {
+  it('Dockerfile uses node:22-alpine, non-root user, and production npm ci', async () => {
+    const dockerfile = await readRootFile('Dockerfile');
+    assert.match(dockerfile, /FROM node:22-alpine/);
+    assert.match(dockerfile, /COPY package\*\.json/);
+    assert.match(dockerfile, /npm ci --omit=dev/);
+    assert.match(dockerfile, /USER node/);
+    assert.match(dockerfile, /EXPOSE 3000/);
+  });
+
+  it('compose.data.yml defines postgres and rustfs without minio on tracker_net', async () => {
+    const dataCompose = await readRootFile('compose.data.yml');
+    assert.match(dataCompose, /postgres:16-alpine/);
+    assert.match(dataCompose, /rustfs\/rustfs:latest/);
+    assert.doesNotMatch(dataCompose, /minio\/minio/i);
+    assert.match(dataCompose, /pg_data:/);
+    assert.match(dataCompose, /rustfs_data:/);
+    assert.match(dataCompose, /127\.0\.0\.1:9001:9001/);
+    assert.match(dataCompose, /tracker_net:/);
+    assert.match(dataCompose, /external:\s*true/);
+  });
+
+  it('compose.app.yml defines caddy and mem-limited app only on tracker_net', async () => {
+    const appCompose = await readRootFile('compose.app.yml');
+    assert.match(appCompose, /caddy:2-alpine/);
+    assert.match(appCompose, /"80:80"/);
+    assert.match(appCompose, /"443:443"/);
+    assert.match(appCompose, /ghcr\.io\//);
+    assert.match(appCompose, /mem_limit:\s*256m/);
+    assert.match(appCompose, /env_file:/);
+    assert.match(appCompose, /tracker_net:/);
+    assert.doesNotMatch(appCompose, /postgres:16-alpine/);
+    assert.doesNotMatch(appCompose, /rustfs\/rustfs/);
+  });
+
+  it('Caddyfile routes app and restricts cdn to GET/HEAD on /issues/* with Origin Cert', async () => {
+    const caddyfile = await readRootFile('Caddyfile');
+    assert.match(caddyfile, /app\.\{\$APP_DOMAIN\}/);
+    assert.match(caddyfile, /reverse_proxy app:3000/);
+    assert.match(caddyfile, /max_size 3MB/);
+    assert.match(caddyfile, /cdn\.\{\$APP_DOMAIN\}/);
+    assert.match(caddyfile, /method GET HEAD/);
+    assert.match(caddyfile, /path \/issues\/\*/);
+    assert.match(caddyfile, /reverse_proxy rustfs:9000/);
+    assert.match(caddyfile, /header_up Host rustfs:9000/);
+    assert.match(caddyfile, /respond 403/);
+    assert.match(caddyfile, /tls \/certs\/origin\.pem \/certs\/origin\.key/);
+  });
+});

@@ -1,0 +1,28 @@
+app.{$APP_DOMAIN} {
+	tls /certs/origin.pem /certs/origin.key
+
+	request_body {
+		max_size 3MB
+	}
+
+	reverse_proxy app:3000
+}
+
+cdn.{$APP_DOMAIN} {
+	tls /certs/origin.pem /certs/origin.key
+
+	@allowed_media {
+		method GET HEAD
+		path /issues/*
+	}
+
+	handle @allowed_media {
+		reverse_proxy rustfs:9000 {
+			header_up Host rustfs:9000
+		}
+	}
+
+	handle {
+		respond 403
+	}
+}
