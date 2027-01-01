@@ -292,10 +292,16 @@ describe('Express routes', () => {
 
       const adminRes = await fetch(`${base}/admin`, { headers: { cookie: adminCookie } });
       assert.equal(adminRes.status, 200);
+      assert.match(adminRes.headers.get('cache-control') || '', /no-store/i);
       const html = await adminRes.text();
       assert.match(html, /Panel Admin/);
 
-      const statusRes = await fetch(`${base}/admin/issues/1/status`, {
+      const csrfMatch = html.match(/name="_csrf"\s+value="([^"]+)"/);
+      assert.ok(csrfMatch, 'Expected CSRF token input on admin page');
+      const csrfToken = csrfMatch[1];
+
+      // Rejects missing or tampered CSRF token
+      const noCsrfStatus = await fetch(`${base}/admin/issues/1/status`, {
         method: 'POST',
         headers: {
           cookie: adminCookie,
@@ -304,12 +310,54 @@ describe('Express routes', () => {
         body: new URLSearchParams({ status: 'Diproses' }),
         redirect: 'manual',
       });
+      assert.equal(noCsrfStatus.status, 403);
+      assert.equal(state.issues[0].status, 'Menunggu');
+
+      const badCsrfDel = await fetch(`${base}/admin/issues/1/delete`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ _csrf: `${csrfToken}tamper` }),
+        redirect: 'manual',
+      });
+      assert.equal(badCsrfDel.status, 403);
+      assert.equal(state.issues.length, 1);
+
+      // Valid CSRF succeeds
+      const statusRes = await fetch(`${base}/admin/issues/1/status`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ status: 'Diproses', _csrf: csrfToken }),
+        redirect: 'manual',
+      });
       assert.equal(statusRes.status, 303);
       assert.equal(state.issues[0].status, 'Diproses');
 
+      // Missing issue returns not_found notice redirect
+      const missingStatus = await fetch(`${base}/admin/issues/999/status`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ status: 'Selesai', _csrf: csrfToken }),
+        redirect: 'manual',
+      });
+      assert.equal(missingStatus.status, 303);
+      assert.equal(missingStatus.headers.get('location'), '/admin?error=not_found');
+
       const delRes = await fetch(`${base}/admin/issues/1/delete`, {
         method: 'POST',
-        headers: { cookie: adminCookie },
+        headers: {
+          cookie: adminCookie,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ _csrf: csrfToken }),
         redirect: 'manual',
       });
       assert.equal(delRes.status, 303);
@@ -318,11 +366,129 @@ describe('Express routes', () => {
 
       const logoutRes = await fetch(`${base}/admin/logout`, {
         method: 'POST',
-        headers: { cookie: adminCookie },
+        headers: {
+          cookie: adminCookie,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ _csrf: csrfToken }),
         redirect: 'manual',
       });
       assert.equal(logoutRes.status, 303);
       assert.equal(logoutRes.headers.get('location'), '/');
+    });
+  });
+
+  it('serves self-hosted UI assets, strict security headers, and blocks cross-origin POSTs', async () => {
+    const { db, storage } = makeStubs();
+    const app = createApp({ config: makeConfig(), db, storage });
+
+    await withServer(app, async (base) => {
+      const homeRes = await fetch(`${base}/`);
+      assert.equal(homeRes.status, 200);
+      assert.equal(homeRes.headers.get('x-powered-by'), null);
+      assert.equal(homeRes.headers.get('x-frame-options'), 'DENY');
+      assert.equal(homeRes.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(homeRes.headers.get('referrer-policy'), 'same-origin');
+      const csp = homeRes.headers.get('content-security-policy') || '';
+      assert.match(csp, /script-src 'self'/);
+      assert.match(csp, /style-src 'self'/);
+      assert.match(csp, /img-src 'self' https:\/\/cdn\.demo\.qzz\.io/);
+      assert.match(csp, /frame-ancestors 'none'/);
+
+      const html = await homeRes.text();
+      assert.match(html, /href="\/styles\.css"/);
+      assert.match(html, /src="\/app\.js"/);
+      assert.doesNotMatch(html, /cdn\.jsdelivr\.net/);
+      assert.match(html, /data-filter-status=/);
+
+      const cssRes = await fetch(`${base}/styles.css`);
+      assert.equal(cssRes.status, 200);
+      assert.match(cssRes.headers.get('content-type') || '', /text\/css/);
+
+      const jsRes = await fetch(`${base}/app.js`);
+      assert.equal(jsRes.status, 200);
+      assert.match(jsRes.headers.get('content-type') || '', /javascript/);
+
+      const loginPage = await fetch(`${base}/admin/login`);
+      assert.equal(loginPage.status, 200);
+      assert.match(loginPage.headers.get('cache-control') || '', /no-store/i);
+      const loginHtml = await loginPage.text();
+      assert.match(loginHtml, /Login Panel Admin/);
+      assert.match(loginHtml, /data-toggle-password/);
+
+      // Allowlisted admin notice/error flags only (no reflected query injection)
+      const okLoginForNotice = await fetch(`${base}/admin/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ username: 'admin', password: 'supersecretpassword' }),
+        redirect: 'manual',
+      });
+      const cookie = okLoginForNotice.headers.get('set-cookie').split(';')[0];
+      const noticeRes = await fetch(`${base}/admin?notice=updated&error=%3Cscript%3Ealert(1)%3C%2Fscript%3E`, {
+        headers: { cookie },
+      });
+      assert.equal(noticeRes.status, 200);
+      const noticeHtml = await noticeRes.text();
+      assert.match(noticeHtml, /Status laporan berhasil diperbarui\./);
+      assert.doesNotMatch(noticeHtml, /<script>alert\(1\)<\/script>/);
+
+      // Cross-site POST blocked with 403
+      const crossOrigin = await fetch(`${base}/admin/login`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          origin: 'https://evil.example',
+        },
+        body: new URLSearchParams({ username: 'admin', password: 'supersecretpassword' }),
+      });
+      assert.equal(crossOrigin.status, 403);
+
+      const crossFetch = await fetch(`${base}/issues`, {
+        method: 'POST',
+        headers: {
+          'sec-fetch-site': 'cross-site',
+        },
+      });
+      assert.equal(crossFetch.status, 403);
+    });
+  });
+
+  it('enforces stricter rate limit on failed admin login attempts without locking out valid logins', async () => {
+    const { db, storage } = makeStubs();
+    const app = createApp({
+      config: makeConfig(),
+      db,
+      storage,
+      rateLimitMax: 20,
+      loginRateLimitMax: 3,
+    });
+
+    await withServer(app, async (base) => {
+      // Valid login should not consume failed-attempt budget
+      const ok1 = await fetch(`${base}/admin/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ username: 'admin', password: 'supersecretpassword' }),
+        redirect: 'manual',
+      });
+      assert.equal(ok1.status, 303);
+
+      // 3 failed logins allowed (401), 4th blocked (429)
+      for (let i = 0; i < 3; i++) {
+        const bad = await fetch(`${base}/admin/login`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ username: 'admin', password: 'wrong' }),
+        });
+        assert.equal(bad.status, 401);
+      }
+
+      const blocked = await fetch(`${base}/admin/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ username: 'admin', password: 'supersecretpassword' }),
+      });
+      assert.equal(blocked.status, 429);
     });
   });
 });

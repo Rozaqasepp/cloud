@@ -1,64 +1,167 @@
-<%- include('partials/header', { title: 'Panel Admin' }) %>
+<%- include('partials/header', { title: 'Panel Admin', currentPath: '/admin' }) %>
 
-<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;">
-  <h2 style="margin:0;">Panel Admin (<%= adminUsername %>)</h2>
-  <form action="/admin/logout" method="POST" style="margin:0;">
-    <button type="submit" class="secondary outline">Keluar</button>
-  </form>
-</div>
+<% const safeCounts = typeof counts !== 'undefined' && counts ? counts : { total: issues.length, menunggu: 0, diproses: 0, selesai: 0 }; %>
+
+<section class="page-hero">
+  <div>
+    <h1 class="page-title">Panel Admin</h1>
+    <p class="page-subtitle">Perbarui status tindak lanjut dan kelola arsip laporan fasilitas.</p>
+  </div>
+  <div class="hero-actions">
+    <span class="admin-user-pill">Admin: <strong><%= adminUsername %></strong></span>
+    <a href="/" class="btn btn-outline btn-sm">Lihat Publik</a>
+    <form action="/admin/logout" method="POST">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+      <button type="submit" class="btn btn-outline btn-sm">Keluar</button>
+    </form>
+  </div>
+</section>
+
+<% if (typeof notice !== 'undefined' && notice) { %>
+  <div class="alert alert-ok" role="status"><span><%= notice %></span></div>
+<% } %>
+<% if (typeof error !== 'undefined' && error) { %>
+  <div class="alert alert-error" role="alert"><span><%= error %></span></div>
+<% } %>
+
+<section class="stats-strip" aria-label="Ringkasan status laporan">
+  <button type="button" class="stat-card is-active" data-filter-status="all" aria-pressed="true">
+    <span class="stat-label"><span class="dot dot-all"></span>Total Laporan</span>
+    <div class="stat-value"><%= safeCounts.total %></div>
+  </button>
+  <button type="button" class="stat-card" data-filter-status="Menunggu" aria-pressed="false">
+    <span class="stat-label"><span class="dot dot-menunggu"></span>Menunggu</span>
+    <div class="stat-value"><%= safeCounts.menunggu %></div>
+  </button>
+  <button type="button" class="stat-card" data-filter-status="Diproses" aria-pressed="false">
+    <span class="stat-label"><span class="dot dot-diproses"></span>Diproses</span>
+    <div class="stat-value"><%= safeCounts.diproses %></div>
+  </button>
+  <button type="button" class="stat-card" data-filter-status="Selesai" aria-pressed="false">
+    <span class="stat-label"><span class="dot dot-selesai"></span>Selesai</span>
+    <div class="stat-value"><%= safeCounts.selesai %></div>
+  </button>
+</section>
 
 <% if (issues.length === 0) { %>
-  <p>Tidak ada laporan untuk dikelola.</p>
+  <div class="empty-state">
+    <h3>Belum ada laporan untuk dikelola</h3>
+    <p>Laporan baru dari halaman pelaporan publik akan langsung muncul di sini.</p>
+  </div>
 <% } else { %>
-  <figure>
-    <table>
+  <div class="toolbar">
+    <div class="filter-pills" role="group" aria-label="Filter status admin">
+      <button type="button" class="filter-pill is-active" data-filter-status="all">Semua (<%= safeCounts.total %>)</button>
+      <button type="button" class="filter-pill" data-filter-status="Menunggu">Menunggu (<%= safeCounts.menunggu %>)</button>
+      <button type="button" class="filter-pill" data-filter-status="Diproses">Diproses (<%= safeCounts.diproses %>)</button>
+      <button type="button" class="filter-pill" data-filter-status="Selesai">Selesai (<%= safeCounts.selesai %>)</button>
+    </div>
+    <div class="search-box">
+      <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <circle cx="11" cy="11" r="8" />
+        <path d="m21 21-4.3-4.3" />
+      </svg>
+      <input
+        type="search"
+        class="input search-input"
+        placeholder="Cari judul, lokasi, #ID..."
+        aria-label="Cari laporan di admin"
+        data-search-input
+      />
+    </div>
+  </div>
+
+  <div class="table-card">
+    <table class="admin-table">
       <thead>
         <tr>
-          <th>ID</th>
-          <th>Foto</th>
           <th>Laporan</th>
-          <th>Status</th>
-          <th>Hapus</th>
+          <th>Foto Bukti</th>
+          <th>Detail Kendala</th>
+          <th>Status &amp; Ubah</th>
+          <th>Aksi</th>
         </tr>
       </thead>
       <tbody>
         <% for (const issue of issues) { %>
-          <tr>
-            <td>#<%= issue.id %></td>
-            <td>
-              <a href="<%= publicStorageBaseUrl %>/<%= issue.photo_key %>" target="_blank">
+          <tr
+            data-filter-item
+            data-status="<%= issue.status %>"
+            data-search="#<%= issue.id %> <%= issue.title %> <%= issue.location %> <%= issue.description %>"
+          >
+            <td data-label="ID &amp; Waktu">
+              <div class="admin-id">#<%= issue.id %></div>
+              <div class="admin-time">
+                <%= new Date(issue.created_at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) %>
+              </div>
+            </td>
+            <td data-label="Foto Bukti">
+              <a
+                href="<%= publicStorageBaseUrl %>/<%= issue.photo_key %>"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Buka foto penuh"
+              >
                 <img
+                  class="admin-thumb"
                   src="<%= publicStorageBaseUrl %>/<%= issue.photo_key %>"
                   alt="Bukti #<%= issue.id %>"
-                  style="width:72px;height:54px;object-fit:cover;border-radius:4px;"
+                  loading="lazy"
                 />
               </a>
             </td>
-            <td>
-              <strong><%= issue.title %></strong><br />
-              <small>Lokasi: <%= issue.location %></small><br />
-              <small><%= issue.description %></small>
+            <td data-label="Detail Kendala">
+              <div class="admin-issue-title"><%= issue.title %></div>
+              <span class="issue-location"><%= issue.location %></span>
+              <p class="admin-issue-desc"><%= issue.description %></p>
             </td>
-            <td>
-              <form action="/admin/issues/<%= issue.id %>/status" method="POST" style="display:flex;gap:0.4rem;margin:0;">
-                <select name="status" aria-label="Status laporan #<%= issue.id %>" style="margin:0;">
+            <td data-label="Status">
+              <span class="badge badge-<%= issue.status.toLowerCase() %>"><%= issue.status %></span>
+              <form action="/admin/issues/<%= issue.id %>/status" method="POST" class="inline-status-form">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                <select
+                  name="status"
+                  class="select"
+                  aria-label="Status laporan #<%= issue.id %>"
+                  data-status-select
+                  data-initial-status="<%= issue.status %>"
+                >
                   <% for (const st of allowedStatuses) { %>
                     <option value="<%= st %>" <%= issue.status === st ? 'selected' : '' %>><%= st %></option>
                   <% } %>
                 </select>
-                <button type="submit" style="margin:0;width:auto;">Simpan</button>
+                <button type="submit" class="btn btn-outline btn-sm btn-save">Simpan</button>
               </form>
             </td>
-            <td>
-              <form action="/admin/issues/<%= issue.id %>/delete" method="POST" style="margin:0;">
-                <button type="submit" class="secondary" style="margin:0;width:auto;">Hapus</button>
+            <td data-label="Aksi">
+              <form
+                action="/admin/issues/<%= issue.id %>/delete"
+                method="POST"
+                data-confirm="Hapus permanen laporan #<%= issue.id %> (&quot;<%= issue.title %>&quot;) beserta fotonya dari Object Storage?"
+              >
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                <button type="submit" class="btn btn-danger-outline btn-sm">Hapus</button>
               </form>
             </td>
           </tr>
         <% } %>
       </tbody>
     </table>
-  </figure>
+  </div>
+
+  <div id="empty-filter-state" class="empty-state" hidden>
+    <h3>Tidak ada laporan yang cocok</h3>
+    <p>Coba ubah filter status atau kata kunci pencarian.</p>
+  </div>
+
+  <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-dialog-title">
+    <h3 id="confirm-dialog-title">Konfirmasi Penghapusan</h3>
+    <p id="confirm-dialog-message">Hapus laporan ini?</p>
+    <div class="confirm-actions">
+      <button type="button" id="confirm-dialog-cancel" class="btn btn-outline btn-sm">Batal</button>
+      <button type="button" id="confirm-dialog-ok" class="btn btn-danger-outline btn-sm">Ya, Hapus</button>
+    </div>
+  </dialog>
 <% } %>
 
 <%- include('partials/footer') %>

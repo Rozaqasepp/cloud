@@ -3,7 +3,7 @@
 Aplikasi web **3-tier stateless** untuk praktik *deployment* VPS dan pembuktian arsitektur Cloud Computing.
 
 - **Tier 1 (Edge & Reverse Proxy):** Cloudflare Free Tier (`*.qzz.io`) + Caddy (`app.<domain>` & `cdn.<domain>`)
-- **Tier 2 (Stateless Compute):** Node.js (Express + EJS + Pico.css CDN) dalam container `app` (`mem_limit: 256m`) via `compose.app.yml`
+- **Tier 2 (Stateless Compute):** Node.js (Express + EJS + CSS/JS mandiri tanpa bundler) dalam container `app` (`mem_limit: 256m`) via `compose.app.yml`
 - **Tier 3 (Persistent Data & Storage):** PostgreSQL 16 + RustFS (S3-compatible Object Storage) dengan *named volumes* via `compose.data.yml`
 - **CI/CD:** GitHub Actions (`npm test` → build & push ke `ghcr.io` → deploy via SSH ke VPS)
 

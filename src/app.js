@@ -7,8 +7,10 @@ import multer from 'multer';
 import { ALLOWED_STATUSES } from './services/db.js';
 import {
   ADMIN_COOKIE_NAME,
+  createCsrfToken,
   signSessionCookie,
   verifyAdminCredentials,
+  verifyCsrfToken,
   verifySessionCookie,
 } from './utils/authCookie.js';
 import { detectImageType } from './utils/imageValidator.js';
@@ -16,6 +18,79 @@ import { detectImageType } from './utils/imageValidator.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
 const MAX_DESCRIPTION_LENGTH = 2000;
+
+const ADMIN_NOTICES = {
+  updated: 'Status laporan berhasil diperbarui.',
+  deleted: 'Laporan dan foto bukti berhasil dihapus.',
+};
+
+const ADMIN_ERRORS = {
+  not_found: 'Laporan tidak ditemukan atau sudah dihapus.',
+};
+
+function summarizeIssues(issues) {
+  const counts = { total: issues.length, menunggu: 0, diproses: 0, selesai: 0 };
+  for (const issue of issues) {
+    if (issue.status === 'Menunggu') counts.menunggu += 1;
+    else if (issue.status === 'Diproses') counts.diproses += 1;
+    else if (issue.status === 'Selesai') counts.selesai += 1;
+  }
+  return counts;
+}
+
+function buildCspHeader(publicStorageBaseUrl) {
+  let storageOrigin = '';
+  try {
+    const parsed = new URL(publicStorageBaseUrl);
+    if (parsed.origin && parsed.origin !== 'null') {
+      storageOrigin = parsed.origin;
+    }
+  } catch {
+    storageOrigin = '';
+  }
+  const imgSrc = ["'self'", storageOrigin, 'blob:', 'data:'].filter(Boolean).join(' ');
+  return [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self'",
+    `img-src ${imgSrc}`,
+    "font-src 'self'",
+    "connect-src 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "object-src 'none'",
+  ].join('; ');
+}
+
+function verifySameOrigin(req, res, next) {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+    return next();
+  }
+  const secFetchSite = req.headers['sec-fetch-site'];
+  if (typeof secFetchSite === 'string' && secFetchSite === 'cross-site') {
+    return res.status(403).send('Permintaan lintas situs ditolak.');
+  }
+  const origin = req.headers.origin;
+  if (typeof origin === 'string' && origin.trim() !== '') {
+    const host = req.get('host');
+    try {
+      const parsedOrigin = new URL(origin);
+      if (!host || parsedOrigin.host.toLowerCase() !== host.toLowerCase()) {
+        return res.status(403).send('Origin permintaan tidak valid.');
+      }
+    } catch {
+      return res.status(403).send('Origin permintaan tidak valid.');
+    }
+  }
+  return next();
+}
+
+function noStore(_req, res, next) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  next();
+}
 
 function parseCookies(header) {
   const result = {};
@@ -46,13 +121,35 @@ function getClientIp(req) {
 /**
  * Create the Express application with injected DB and S3 services.
  */
-export function createApp({ config, db, storage, rateLimitMax = 20 }) {
+export function createApp({
+  config,
+  db,
+  storage,
+  rateLimitMax = 20,
+  loginRateLimitMax = Math.min(rateLimitMax, 5),
+}) {
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', config.trustProxy);
   app.set('view engine', 'ejs');
   app.set('views', path.join(__dirname, 'views'));
 
+  const cspHeader = buildCspHeader(config.publicStorageBaseUrl);
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('Content-Security-Policy', cspHeader);
+    next();
+  });
+  app.use(verifySameOrigin);
+  app.use(express.static(path.join(__dirname, 'public'), {
+    maxAge: config.isProd ? '1h' : 0,
+  }));
   app.use(express.urlencoded({ extended: false }));
+  app.use('/admin', noStore);
 
   const upload = multer({
     storage: multer.memoryStorage(),
@@ -75,31 +172,47 @@ export function createApp({ config, db, storage, rateLimitMax = 20 }) {
 
   const loginLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: rateLimitMax,
+    max: loginRateLimitMax,
+    skipSuccessfulRequests: true,
     keyGenerator: getClientIp,
     standardHeaders: true,
     legacyHeaders: false,
-    message: 'Terlalu banyak percobaan login, coba lagi nanti.',
+    message: 'Terlalu banyak percobaan login gagal, coba lagi nanti.',
   });
 
   async function renderIndex(res, { status = 200, error = null, submitted = false, form = {} } = {}) {
     const issues = await db.listIssues(50);
     return res.status(status).render('index', {
       issues,
+      counts: summarizeIssues(issues),
       publicStorageBaseUrl: config.publicStorageBaseUrl,
       error,
       submitted,
       form,
+      currentPath: '/',
     });
   }
 
   function requireAdmin(req, res, next) {
     const cookies = parseCookies(req.headers.cookie);
-    const session = verifySessionCookie(cookies[ADMIN_COOKIE_NAME], config.cookieSecret);
+    const rawToken = cookies[ADMIN_COOKIE_NAME];
+    const session = verifySessionCookie(rawToken, config.cookieSecret);
     if (!session) {
       return res.redirect(302, '/admin/login');
     }
     req.admin = session;
+    req.adminToken = rawToken;
+    req.csrfToken = createCsrfToken(rawToken, config.cookieSecret);
+    return next();
+  }
+
+  function requireCsrf(req, res, next) {
+    const submittedToken = typeof req.body?._csrf === 'string' ? req.body._csrf : '';
+    if (!verifyCsrfToken(submittedToken, req.adminToken, config.cookieSecret)) {
+      return res
+        .status(403)
+        .send('Token keamanan (CSRF) tidak valid. Muat ulang halaman admin lalu coba lagi.');
+    }
     return next();
   }
 
@@ -201,7 +314,7 @@ export function createApp({ config, db, storage, rateLimitMax = 20 }) {
     if (verifySessionCookie(cookies[ADMIN_COOKIE_NAME], config.cookieSecret)) {
       return res.redirect(302, '/admin');
     }
-    return res.render('admin-login', { error: null });
+    return res.render('admin-login', { error: null, currentPath: '/admin' });
   });
 
   app.post('/admin/login', loginLimiter, (req, res) => {
@@ -211,7 +324,9 @@ export function createApp({ config, db, storage, rateLimitMax = 20 }) {
     if (
       !verifyAdminCredentials(username, password, config.adminUsername, config.adminPassword)
     ) {
-      return res.status(401).render('admin-login', { error: 'Username atau password salah.' });
+      return res
+        .status(401)
+        .render('admin-login', { error: 'Username atau password salah.', currentPath: '/admin' });
     }
 
     const token = signSessionCookie(username, config.cookieSecret);
@@ -225,7 +340,16 @@ export function createApp({ config, db, storage, rateLimitMax = 20 }) {
     return res.redirect(303, '/admin');
   });
 
-  app.post('/admin/logout', (_req, res) => {
+  app.post('/admin/logout', (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const rawToken = cookies[ADMIN_COOKIE_NAME];
+    const session = verifySessionCookie(rawToken, config.cookieSecret);
+    if (session) {
+      const submittedToken = typeof req.body?._csrf === 'string' ? req.body._csrf : '';
+      if (!verifyCsrfToken(submittedToken, rawToken, config.cookieSecret)) {
+        return res.status(403).send('Token keamanan (CSRF) tidak valid.');
+      }
+    }
     res.clearCookie(ADMIN_COOKIE_NAME, { path: '/' });
     return res.redirect(303, '/');
   });
@@ -233,42 +357,55 @@ export function createApp({ config, db, storage, rateLimitMax = 20 }) {
   app.get('/admin', requireAdmin, async (req, res, next) => {
     try {
       const issues = await db.listIssues(50);
+      const noticeKey = typeof req.query?.notice === 'string' ? req.query.notice : '';
+      const errorKey = typeof req.query?.error === 'string' ? req.query.error : '';
       return res.render('admin', {
         issues,
+        counts: summarizeIssues(issues),
         allowedStatuses: ALLOWED_STATUSES,
         publicStorageBaseUrl: config.publicStorageBaseUrl,
         adminUsername: req.admin.username,
+        csrfToken: req.csrfToken,
+        notice: ADMIN_NOTICES[noticeKey] || null,
+        error: ADMIN_ERRORS[errorKey] || null,
+        currentPath: '/admin',
       });
     } catch (err) {
       return next(err);
     }
   });
 
-  app.post('/admin/issues/:id/status', requireAdmin, async (req, res, next) => {
+  app.post('/admin/issues/:id/status', requireAdmin, requireCsrf, async (req, res, next) => {
     const id = Number.parseInt(req.params.id, 10);
     const status = typeof req.body?.status === 'string' ? req.body.status : '';
     if (!Number.isInteger(id) || id <= 0 || !ALLOWED_STATUSES.includes(status)) {
       return res.status(400).send('Permintaan status tidak valid.');
     }
     try {
-      await db.updateIssueStatus(id, status);
-      return res.redirect(303, '/admin');
+      const updated = await db.updateIssueStatus(id, status);
+      if (!updated) {
+        return res.redirect(303, '/admin?error=not_found');
+      }
+      return res.redirect(303, '/admin?notice=updated');
     } catch (err) {
       return next(err);
     }
   });
 
-  app.post('/admin/issues/:id/delete', requireAdmin, async (req, res, next) => {
+  app.post('/admin/issues/:id/delete', requireAdmin, requireCsrf, async (req, res, next) => {
     const id = Number.parseInt(req.params.id, 10);
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).send('ID laporan tidak valid.');
     }
     try {
       const deleted = await db.deleteIssue(id);
-      if (deleted?.photo_key) {
+      if (!deleted) {
+        return res.redirect(303, '/admin?error=not_found');
+      }
+      if (deleted.photo_key) {
         await storage.deletePhoto(deleted.photo_key);
       }
-      return res.redirect(303, '/admin');
+      return res.redirect(303, '/admin?notice=deleted');
     } catch (err) {
       return next(err);
     }

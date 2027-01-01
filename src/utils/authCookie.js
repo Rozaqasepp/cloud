@@ -27,9 +27,40 @@ export function verifyAdminCredentials(username, password, expectedUser, expecte
  */
 export function signSessionCookie(username, secret, ttlSeconds = 12 * 3600, nowMs = Date.now()) {
   const exp = Math.floor(nowMs / 1000) + ttlSeconds;
-  const payload = Buffer.from(JSON.stringify({ u: username, exp }), 'utf8').toString('base64url');
+  const sid = crypto.randomBytes(16).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({ u: username, exp, sid }), 'utf8').toString('base64url');
   const sig = hmacSign(payload, secret);
   return `${payload}.${sig}`;
+}
+
+/**
+ * Derive a stateless HMAC-SHA256 CSRF token bound to the current session token.
+ */
+export function createCsrfToken(sessionToken, secret) {
+  if (typeof sessionToken !== 'string' || !sessionToken || typeof secret !== 'string' || !secret) {
+    return '';
+  }
+  return hmacSign(`csrf:${sessionToken}`, secret);
+}
+
+/**
+ * Verify a submitted CSRF token against the active session token in constant time.
+ */
+export function verifyCsrfToken(token, sessionToken, secret) {
+  if (
+    typeof token !== 'string' ||
+    !token ||
+    typeof sessionToken !== 'string' ||
+    !sessionToken ||
+    typeof secret !== 'string' ||
+    !secret
+  ) {
+    return false;
+  }
+  const expected = createCsrfToken(sessionToken, secret);
+  const tokenBuf = Buffer.from(token, 'utf8');
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  return tokenBuf.length === expectedBuf.length && crypto.timingSafeEqual(tokenBuf, expectedBuf);
 }
 
 /**

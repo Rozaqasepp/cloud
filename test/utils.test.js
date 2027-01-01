@@ -4,8 +4,10 @@ import { loadConfig } from '../src/config.js';
 import { detectImageType } from '../src/utils/imageValidator.js';
 import {
   ADMIN_COOKIE_NAME,
+  createCsrfToken,
   verifyAdminCredentials,
   signSessionCookie,
+  verifyCsrfToken,
   verifySessionCookie,
 } from '../src/utils/authCookie.js';
 
@@ -93,9 +95,25 @@ describe('authCookie', () => {
     const secret = 'x'.repeat(32);
     const now = 1_700_000_000_000;
     const token = signSessionCookie('admin', secret, 3600, now);
+    const token2 = signSessionCookie('admin', secret, 3600, now);
+    assert.notEqual(token, token2);
     assert.deepEqual(verifySessionCookie(token, secret, now + 1000), { username: 'admin' });
     assert.equal(verifySessionCookie(token, secret, now + 3601 * 1000), null);
     assert.equal(verifySessionCookie(`${token}tamper`, secret, now + 1000), null);
     assert.equal(verifySessionCookie('', secret, now), null);
+  });
+
+  it('creates and verifies stateless CSRF tokens bound to a session token', () => {
+    const secret = 'x'.repeat(32);
+    const sessionA = signSessionCookie('admin', secret, 3600);
+    const sessionB = signSessionCookie('admin', secret, 3600);
+    const csrfA = createCsrfToken(sessionA, secret);
+
+    assert.ok(csrfA.length >= 20);
+    assert.equal(verifyCsrfToken(csrfA, sessionA, secret), true);
+    assert.equal(verifyCsrfToken(csrfA, sessionB, secret), false);
+    assert.equal(verifyCsrfToken(`${csrfA}x`, sessionA, secret), false);
+    assert.equal(verifyCsrfToken('', sessionA, secret), false);
+    assert.equal(verifyCsrfToken(csrfA, '', secret), false);
   });
 });

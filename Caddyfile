@@ -1,6 +1,14 @@
 app.{$APP_DOMAIN} {
 	tls /certs/origin.pem /certs/origin.key
 
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy same-origin
+		-Server
+	}
+
 	request_body {
 		max_size 3MB
 	}

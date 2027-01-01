@@ -113,6 +113,14 @@ describe('Final Review Infra Hardening', () => {
     assert.match(caddyfile, /header Content-Security-Policy "default-src 'none'; sandbox"/);
   });
 
+  it('Caddyfile sets HSTS and core security headers on app responses', async () => {
+    const caddyfile = await readRootFile('Caddyfile');
+    assert.match(caddyfile, /Strict-Transport-Security/);
+    assert.match(caddyfile, /X-Frame-Options\s+DENY/);
+    assert.match(caddyfile, /Referrer-Policy\s+same-origin/);
+    assert.match(caddyfile, /-Server/);
+  });
+
   it('README.md documents restricting 80/443 to Cloudflare IPs against CF-Connecting-IP spoofing', async () => {
     const readme = await readRootFile('README.md');
     assert.match(readme, /CF-Connecting-IP/i);
