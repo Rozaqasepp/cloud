@@ -10,6 +10,7 @@ import {
   verifyCsrfToken,
   verifySessionCookie,
 } from '../src/utils/authCookie.js';
+import { verifyTurnstileToken } from '../src/utils/turnstile.js';
 
 describe('loadConfig', () => {
   it('parses required env vars and strips trailing slash from URLs', () => {
@@ -54,6 +55,38 @@ describe('loadConfig', () => {
 
   it('throws if required env vars are missing', () => {
     assert.throws(() => loadConfig({ COOKIE_SECRET: 'a'.repeat(32) }), /DATABASE_URL/);
+  });
+
+  it('parses optional Turnstile keys and rejects partial configuration', () => {
+    const baseEnv = {
+      DATABASE_URL: 'postgres://u:p@postgres:5432/db',
+      S3_ACCESS_KEY: 'key',
+      S3_SECRET_KEY: 'secret',
+      ADMIN_USERNAME: 'admin',
+      ADMIN_PASSWORD: 'strongpassword',
+      COOKIE_SECRET: 'a'.repeat(32),
+    };
+
+    const disabled = loadConfig(baseEnv);
+    assert.equal(disabled.turnstileSiteKey, '');
+    assert.equal(disabled.turnstileSecretKey, '');
+
+    const enabled = loadConfig({
+      ...baseEnv,
+      TURNSTILE_SITE_KEY: '0xsite',
+      TURNSTILE_SECRET_KEY: '0xsecret',
+    });
+    assert.equal(enabled.turnstileSiteKey, '0xsite');
+    assert.equal(enabled.turnstileSecretKey, '0xsecret');
+
+    assert.throws(
+      () => loadConfig({ ...baseEnv, TURNSTILE_SITE_KEY: '0xsite' }),
+      /TURNSTILE_SECRET_KEY/,
+    );
+    assert.throws(
+      () => loadConfig({ ...baseEnv, TURNSTILE_SECRET_KEY: '0xsecret' }),
+      /TURNSTILE_SITE_KEY/,
+    );
   });
 });
 
@@ -115,5 +148,67 @@ describe('authCookie', () => {
     assert.equal(verifyCsrfToken(`${csrfA}x`, sessionA, secret), false);
     assert.equal(verifyCsrfToken('', sessionA, secret), false);
     assert.equal(verifyCsrfToken(csrfA, '', secret), false);
+  });
+});
+
+describe('verifyTurnstileToken', () => {
+  it('posts token and IP to siteverify and handles success and failure states', async () => {
+    const calls = [];
+    const okFetch = async (url, options) => {
+      calls.push({ url, options });
+      return {
+        ok: true,
+        async json() {
+          return { success: true };
+        },
+      };
+    };
+
+    const okResult = await verifyTurnstileToken({
+      secretKey: 'sec-123',
+      token: 'tok-abc',
+      remoteIp: '203.0.113.5',
+      fetchImpl: okFetch,
+    });
+    assert.equal(okResult.success, true);
+    assert.equal(calls[0].url, 'https://challenges.cloudflare.com/turnstile/v0/siteverify');
+    assert.equal(calls[0].options.method, 'POST');
+    const sentBody = calls[0].options.body.toString();
+    assert.match(sentBody, /secret=sec-123/);
+    assert.match(sentBody, /response=tok-abc/);
+    assert.match(sentBody, /remoteip=203\.0\.113\.5/);
+
+    const emptyResult = await verifyTurnstileToken({
+      secretKey: 'sec-123',
+      token: '   ',
+      remoteIp: '203.0.113.5',
+      fetchImpl: okFetch,
+    });
+    assert.equal(emptyResult.success, false);
+    assert.equal(calls.length, 1);
+
+    const failResult = await verifyTurnstileToken({
+      secretKey: 'sec-123',
+      token: 'bad-tok',
+      remoteIp: 'unknown',
+      fetchImpl: async () => ({
+        ok: true,
+        async json() {
+          return { success: false, 'error-codes': ['invalid-input-response'] };
+        },
+      }),
+    });
+    assert.equal(failResult.success, false);
+    assert.deepEqual(failResult.errorCodes, ['invalid-input-response']);
+
+    const errResult = await verifyTurnstileToken({
+      secretKey: 'sec-123',
+      token: 'tok',
+      remoteIp: '203.0.113.5',
+      fetchImpl: async () => {
+        throw new Error('network down');
+      },
+    });
+    assert.equal(errResult.success, false);
   });
 });

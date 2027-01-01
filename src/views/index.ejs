@@ -1,4 +1,4 @@
-<%- include('partials/header', { title: 'Pelaporan Fasilitas', currentPath: '/' }) %>
+<%- include('partials/header', { title: 'Pelaporan Fasilitas', currentPath: '/', turnstileSiteKey: typeof turnstileSiteKey !== 'undefined' ? turnstileSiteKey : '' }) %>
 
 <% const safeCounts = typeof counts !== 'undefined' && counts ? counts : { total: issues.length, menunggu: 0, diproses: 0, selesai: 0 }; %>
 
@@ -120,6 +120,17 @@
           </div>
         </div>
       </div>
+
+      <% if (typeof turnstileSiteKey !== 'undefined' && turnstileSiteKey) { %>
+        <div class="field turnstile-field">
+          <div
+            class="cf-turnstile"
+            data-sitekey="<%= turnstileSiteKey %>"
+            data-theme="light"
+            data-size="flexible"
+          ></div>
+        </div>
+      <% } %>
 
       <button type="submit" class="btn btn-primary btn-block">Kirim Laporan</button>
     </form>

@@ -14,6 +14,7 @@ import {
   verifySessionCookie,
 } from './utils/authCookie.js';
 import { detectImageType } from './utils/imageValidator.js';
+import { verifyTurnstileToken } from './utils/turnstile.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
@@ -38,7 +39,7 @@ function summarizeIssues(issues) {
   return counts;
 }
 
-function buildCspHeader(publicStorageBaseUrl) {
+function buildCspHeader(publicStorageBaseUrl, turnstileEnabled = false) {
   let storageOrigin = '';
   try {
     const parsed = new URL(publicStorageBaseUrl);
@@ -49,13 +50,20 @@ function buildCspHeader(publicStorageBaseUrl) {
     storageOrigin = '';
   }
   const imgSrc = ["'self'", storageOrigin, 'blob:', 'data:'].filter(Boolean).join(' ');
+  const scriptSrc = turnstileEnabled
+    ? "script-src 'self' https://challenges.cloudflare.com"
+    : "script-src 'self'";
+  const frameSrc = turnstileEnabled
+    ? 'frame-src https://challenges.cloudflare.com'
+    : "frame-src 'none'";
   return [
     "default-src 'self'",
-    "script-src 'self'",
+    scriptSrc,
     "style-src 'self'",
     `img-src ${imgSrc}`,
     "font-src 'self'",
     "connect-src 'self'",
+    frameSrc,
     "form-action 'self'",
     "frame-ancestors 'none'",
     "base-uri 'self'",
@@ -127,6 +135,7 @@ export function createApp({
   storage,
   rateLimitMax = 20,
   loginRateLimitMax = Math.min(rateLimitMax, 5),
+  verifyTurnstile = verifyTurnstileToken,
 }) {
   const app = express();
   app.disable('x-powered-by');
@@ -134,7 +143,8 @@ export function createApp({
   app.set('view engine', 'ejs');
   app.set('views', path.join(__dirname, 'views'));
 
-  const cspHeader = buildCspHeader(config.publicStorageBaseUrl);
+  const turnstileEnabled = Boolean(config.turnstileSiteKey && config.turnstileSecretKey);
+  const cspHeader = buildCspHeader(config.publicStorageBaseUrl, turnstileEnabled);
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
@@ -186,6 +196,7 @@ export function createApp({
       issues,
       counts: summarizeIssues(issues),
       publicStorageBaseUrl: config.publicStorageBaseUrl,
+      turnstileSiteKey: turnstileEnabled ? config.turnstileSiteKey : '',
       error,
       submitted,
       form,
@@ -285,6 +296,26 @@ export function createApp({
           error: 'Format foto tidak valid. Gunakan JPEG, PNG, atau WebP.',
           form,
         });
+      }
+
+      if (turnstileEnabled) {
+        const turnstileToken =
+          typeof req.body?.['cf-turnstile-response'] === 'string'
+            ? req.body['cf-turnstile-response']
+            : '';
+        const verification = await verifyTurnstile({
+          secretKey: config.turnstileSecretKey,
+          token: turnstileToken,
+          remoteIp: getClientIp(req),
+        });
+        if (!verification.success) {
+          return await renderIndex(res, {
+            status: 400,
+            error:
+              'Verifikasi keamanan (CAPTCHA) gagal atau kedaluwarsa. Selesaikan tantangan lalu kirim ulang.',
+            form,
+          });
+        }
       }
 
       const photoKey = `issues/${crypto.randomUUID()}.${detected.ext}`;

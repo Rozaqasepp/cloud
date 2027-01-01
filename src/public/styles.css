@@ -486,6 +486,14 @@ a:hover {
   gap: 0.5rem;
 }
 
+.turnstile-field {
+  min-height: 68px;
+}
+
+.cf-turnstile {
+  width: 100%;
+}
+
 /* Buttons */
 .btn {
   display: inline-flex;

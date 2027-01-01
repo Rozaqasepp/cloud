@@ -80,7 +80,7 @@ cd /opt/issue-tracker
 ```
 
 1. Simpan `origin.pem` dan `origin.key` dari Cloudflare ke `/opt/issue-tracker/certs/origin.pem` dan `/opt/issue-tracker/certs/origin.key`.
-2. Salin `.env.example` menjadi `/opt/issue-tracker/.env` lalu isi semua nilainya (`APP_DOMAIN`, `APP_IMAGE=ghcr.io/rozaqasepp/cloud:latest`, `POSTGRES_PASSWORD`, `DATABASE_URL`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `ADMIN_PASSWORD`, `COOKIE_SECRET`).
+2. Salin `.env.example` menjadi `/opt/issue-tracker/.env` lalu isi semua nilainya (`APP_DOMAIN`, `APP_IMAGE=ghcr.io/rozaqasepp/cloud:latest`, `POSTGRES_PASSWORD`, `DATABASE_URL`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `ADMIN_PASSWORD`, `COOKIE_SECRET`). *(Opsional: tambahkan `TURNSTILE_SITE_KEY` & `TURNSTILE_SECRET_KEY` dari Cloudflare Dashboard → Turnstile untuk mengaktifkan verifikasi anti-bot pada formulir pelaporan publik).*
 3. Salin `compose.data.yml` ke `/opt/issue-tracker/compose.data.yml`, lalu jalankan network & Tier 3:
 
 ```bash

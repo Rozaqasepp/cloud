@@ -42,6 +42,15 @@ export function loadConfig(env = process.env) {
   const publicStorageBaseUrl = stripTrailingSlash(
     env.PUBLIC_STORAGE_BASE_URL?.trim() || `${s3Endpoint}/${s3Bucket}`,
   );
+  const turnstileSiteKey = env.TURNSTILE_SITE_KEY?.trim() || '';
+  const turnstileSecretKey = env.TURNSTILE_SECRET_KEY?.trim() || '';
+
+  if (turnstileSiteKey && !turnstileSecretKey) {
+    throw new Error('TURNSTILE_SECRET_KEY is required when TURNSTILE_SITE_KEY is set');
+  }
+  if (turnstileSecretKey && !turnstileSiteKey) {
+    throw new Error('TURNSTILE_SITE_KEY is required when TURNSTILE_SECRET_KEY is set');
+  }
 
   return {
     port,
@@ -58,5 +67,7 @@ export function loadConfig(env = process.env) {
     adminUsername,
     adminPassword,
     cookieSecret,
+    turnstileSiteKey,
+    turnstileSecretKey,
   };
 }

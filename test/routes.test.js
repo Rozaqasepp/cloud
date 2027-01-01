@@ -491,4 +491,81 @@ describe('Express routes', () => {
       assert.equal(blocked.status, 429);
     });
   });
+
+  it('renders and enforces Cloudflare Turnstile on public issue submission when configured', async () => {
+    const { state, db, storage } = makeStubs();
+    const verifyCalls = [];
+    const app = createApp({
+      config: makeConfig({
+        turnstileSiteKey: '0x4AAAAAAATESTSITEKEY',
+        turnstileSecretKey: '0x4AAAAAAATESTSECRET',
+      }),
+      db,
+      storage,
+      verifyTurnstile: async (args) => {
+        verifyCalls.push(args);
+        return { success: args.token === 'valid-turnstile-token', errorCodes: [] };
+      },
+    });
+    const jpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+
+    await withServer(app, async (base) => {
+      const homeRes = await fetch(`${base}/`);
+      assert.equal(homeRes.status, 200);
+      const csp = homeRes.headers.get('content-security-policy') || '';
+      assert.match(csp, /script-src 'self' https:\/\/challenges\.cloudflare\.com/);
+      assert.match(csp, /frame-src https:\/\/challenges\.cloudflare\.com/);
+
+      const html = await homeRes.text();
+      assert.match(html, /https:\/\/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js/);
+      assert.match(html, /class="cf-turnstile"/);
+      assert.match(html, /data-sitekey="0x4AAAAAAATESTSITEKEY"/);
+      const photoIdx = html.indexOf('name="photo"');
+      const turnstileIdx = html.indexOf('class="cf-turnstile"');
+      const submitIdx = html.indexOf('Kirim Laporan');
+      assert.ok(photoIdx > -1 && turnstileIdx > photoIdx && submitIdx > turnstileIdx);
+
+      // Missing/invalid Turnstile token is rejected before S3 upload or DB write
+      const badForm = new FormData();
+      badForm.set('title', 'AC Mati');
+      badForm.set('location', 'Ruang 101');
+      badForm.set('description', 'Tidak menyala');
+      badForm.set('photo', new Blob([jpegBytes], { type: 'image/jpeg' }), 'bukti.jpg');
+      badForm.set('cf-turnstile-response', 'invalid-token');
+
+      const badRes = await fetch(`${base}/issues`, {
+        method: 'POST',
+        headers: { 'cf-connecting-ip': '198.51.100.77' },
+        body: badForm,
+      });
+      assert.equal(badRes.status, 400);
+      const badHtml = await badRes.text();
+      assert.match(badHtml, /CAPTCHA/i);
+      assert.match(badHtml, /value="AC Mati"/);
+      assert.equal(state.uploaded.length, 0);
+      assert.equal(state.issues.length, 1);
+
+      // Valid Turnstile token succeeds
+      const okForm = new FormData();
+      okForm.set('title', 'Proyektor Rusak');
+      okForm.set('location', 'Lab 3');
+      okForm.set('description', 'Gambar buram');
+      okForm.set('photo', new Blob([jpegBytes], { type: 'image/jpeg' }), 'bukti.jpg');
+      okForm.set('cf-turnstile-response', 'valid-turnstile-token');
+
+      const okRes = await fetch(`${base}/issues`, {
+        method: 'POST',
+        headers: { 'cf-connecting-ip': '198.51.100.77' },
+        body: okForm,
+        redirect: 'manual',
+      });
+      assert.equal(okRes.status, 303);
+      assert.equal(okRes.headers.get('location'), '/?submitted=1');
+      assert.equal(state.uploaded.length, 1);
+      assert.equal(state.issues.length, 2);
+      assert.equal(verifyCalls.length, 2);
+      assert.equal(verifyCalls[1].secretKey, '0x4AAAAAAATESTSECRET');
+      assert.equal(verifyCalls[1].remoteIp, '198.51.100.77');
+    });
+  });
 });
