@@ -1,6 +1,6 @@
 # Mini Issue Tracker (Pelaporan Fasilitas)
 
-Aplikasi web **3-tier stateless** untuk praktik *deployment* VPS dan pembuktian arsitektur UAS Cloud Computing.
+Aplikasi web **3-tier stateless** untuk praktik *deployment* VPS dan pembuktian arsitektur Cloud Computing.
 
 - **Tier 1 (Edge & Reverse Proxy):** Cloudflare Free Tier (`*.qzz.io`) + Caddy (`app.<domain>` & `cdn.<domain>`)
 - **Tier 2 (Stateless Compute):** Node.js (Express + EJS + Pico.css CDN) dalam container `app` (`mem_limit: 256m`) via `compose.app.yml`
@@ -107,7 +107,7 @@ Setiap kali kamu melakukan `git push origin main`, GitHub Actions akan menjalank
 
 ---
 
-## 6. Skenario Pembuktian Saat Presentasi UAS
+## 6. Skenario Pembuktian
 
 1. **Akses Langsung dari Ponsel:** Buka `https://app.<domain>.qzz.io`, isi form pelaporan beserta 1 foto (≤ 2 MB), dan cek endpoint `https://app.<domain>.qzz.io/health`.
 2. **Verifikasi Object Storage:** Klik kanan pada foto laporan di halaman utama → pilih *Open image in new tab* → pastikan URL berasal dari `https://cdn.<domain>.qzz.io/issues/...` (dilayani langsung dari RustFS via Caddy).
