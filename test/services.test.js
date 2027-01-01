@@ -2,12 +2,23 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ALLOWED_STATUSES,
+  createDbPool,
   createDbService,
 } from '../src/services/db.js';
 import {
   createS3Client,
   createStorageService,
 } from '../src/services/storage.js';
+
+describe('createDbPool', () => {
+  it('sets connection and query timeouts and registers an error listener', async () => {
+    const pool = createDbPool('postgres://u:p@localhost:5432/db');
+    assert.equal(pool.options.connectionTimeoutMillis, 3000);
+    assert.equal(pool.options.query_timeout, 5000);
+    assert.ok(pool.listenerCount('error') >= 1);
+    await pool.end();
+  });
+});
 
 describe('createDbService', () => {
   it('initializes issues table with status CHECK constraint', async () => {
@@ -125,11 +136,13 @@ describe('createStorageService', () => {
     assert.deepEqual(policy.Statement[0].Resource, ['arn:aws:s3:::issues/*']);
   });
 
-  it('skips CreateBucket if bucket exists and handles upload, delete, and ping', async () => {
+  it('skips CreateBucket if bucket exists and handles upload, delete, and ping with timeout signal', async () => {
     const commands = [];
+    const sendCalls = [];
     const s3 = {
-      async send(cmd) {
+      async send(cmd, options) {
         commands.push(cmd);
+        sendCalls.push({ name: cmd.constructor.name, options });
         return {};
       },
     };
@@ -155,5 +168,52 @@ describe('createStorageService', () => {
     );
     assert.equal(commands[2].input.Key, 'issues/1.jpg');
     assert.equal(commands[2].input.ContentType, 'image/jpeg');
+    assert.ok(sendCalls[4].options?.abortSignal instanceof AbortSignal);
+  });
+});
+
+import { createShutdownHandler } from '../src/server.js';
+
+describe('createShutdownHandler', () => {
+  it('closes server, idle connections, pool, and s3 once on repeated signals', async () => {
+    const calls = [];
+    const server = {
+      close(cb) {
+        calls.push('server.close');
+        queueMicrotask(cb);
+      },
+      closeIdleConnections() {
+        calls.push('server.closeIdleConnections');
+      },
+    };
+    const pool = {
+      async end() {
+        calls.push('pool.end');
+      },
+    };
+    const s3 = {
+      destroy() {
+        calls.push('s3.destroy');
+      },
+    };
+    const exitCodes = [];
+    const shutdown = createShutdownHandler({
+      server,
+      pool,
+      s3,
+      exit: (code) => exitCodes.push(code),
+      timeoutMs: 5000,
+    });
+
+    await shutdown();
+    await shutdown();
+
+    assert.deepEqual(calls, [
+      'server.close',
+      'server.closeIdleConnections',
+      'pool.end',
+      's3.destroy',
+    ]);
+    assert.deepEqual(exitCodes, [0]);
   });
 });

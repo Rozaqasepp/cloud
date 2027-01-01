@@ -98,3 +98,24 @@ describe('CI/CD Workflow & VPS Runbook', () => {
     assert.match(readme, /cdn\./);
   });
 });
+
+describe('Final Review Infra Hardening', () => {
+  it('deploy.yml forwards GHCR/APP_DOMAIN env vars over stdin, reloads Caddy, and retries /health', async () => {
+    const workflow = await readRootFile('.github/workflows/deploy.yml');
+    assert.match(workflow, /printf\s+'GHCR_TOKEN=%q\\nGHCR_USER=%q\\nAPP_DOMAIN=%q\\n'/);
+    assert.match(workflow, /exec -T caddy caddy reload --config \/etc\/caddy\/Caddyfile/);
+    assert.match(workflow, /for i in \$\(seq 1 15\)/);
+  });
+
+  it('Caddyfile sets nosniff and CSP sandbox headers on cdn media responses', async () => {
+    const caddyfile = await readRootFile('Caddyfile');
+    assert.match(caddyfile, /header X-Content-Type-Options nosniff/);
+    assert.match(caddyfile, /header Content-Security-Policy "default-src 'none'; sandbox"/);
+  });
+
+  it('README.md documents restricting 80/443 to Cloudflare IPs against CF-Connecting-IP spoofing', async () => {
+    const readme = await readRootFile('README.md');
+    assert.match(readme, /CF-Connecting-IP/i);
+    assert.match(readme, /cloudflare\.com\/ips/i);
+  });
+});

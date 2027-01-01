@@ -211,6 +211,26 @@ describe('Express routes', () => {
       const missingRes = await fetch(`${base}/issues`, { method: 'POST', body: missingForm });
       assert.equal(missingRes.status, 400);
 
+      // Description exceeding 2000 chars
+      const longDescForm = new FormData();
+      longDescForm.set('title', 'Valid Title');
+      longDescForm.set('location', 'Lab');
+      longDescForm.set('description', 'x'.repeat(2001));
+      longDescForm.set('photo', new Blob([jpegBytes], { type: 'image/jpeg' }), 'bukti.jpg');
+      const longDescRes = await fetch(`${base}/issues`, { method: 'POST', body: longDescForm });
+      assert.equal(longDescRes.status, 400);
+      assert.equal(state.uploaded.length, 1);
+
+      // Unexpected Multer field name (non-LIMIT_FILE_SIZE MulterError -> 400)
+      const wrongFieldForm = new FormData();
+      wrongFieldForm.set('title', 'Valid Title');
+      wrongFieldForm.set('location', 'Lab');
+      wrongFieldForm.set('description', 'Test');
+      wrongFieldForm.set('wrong_field', new Blob([jpegBytes], { type: 'image/jpeg' }), 'bukti.jpg');
+      const wrongFieldRes = await fetch(`${base}/issues`, { method: 'POST', body: wrongFieldForm });
+      assert.equal(wrongFieldRes.status, 400);
+      assert.equal(state.uploaded.length, 1);
+
       // DB failure triggers compensating S3 delete
       state.failCreateIssue = true;
       const failForm = new FormData();

@@ -93,7 +93,9 @@ jobs:
           GHCR_USER: ${{ github.actor }}
           APP_DOMAIN: ${{ secrets.APP_DOMAIN }}
         run: |
-          ssh -i ~/.ssh/deploy_key -p "$VPS_PORT" -o StrictHostKeyChecking=accept-new "${VPS_USER}@${VPS_HOST}" bash -s <<'EOF'
+          {
+            printf 'GHCR_TOKEN=%q\nGHCR_USER=%q\nAPP_DOMAIN=%q\n' "$GHCR_TOKEN" "$GHCR_USER" "$APP_DOMAIN"
+            cat <<'EOF'
           set -euo pipefail
           cd /opt/issue-tracker
           if [ -n "${GHCR_TOKEN:-}" ]; then
@@ -101,9 +103,20 @@ jobs:
           fi
           docker compose -f compose.app.yml pull app
           docker compose -f compose.app.yml up -d app caddy
-          sleep 3
-          docker compose -f compose.app.yml exec -T app node -e "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+          docker compose -f compose.app.yml exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+
+          healthy=0
+          for i in $(seq 1 15); do
+            if docker compose -f compose.app.yml exec -T app node -e "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then
+              healthy=1
+              break
+            fi
+            sleep 2
+          done
+          [ "$healthy" -eq 1 ]
+
           if [ -n "${APP_DOMAIN:-}" ]; then
             curl -sf "https://app.${APP_DOMAIN}/health"
           fi
           EOF
+          } | ssh -i ~/.ssh/deploy_key -p "$VPS_PORT" -o StrictHostKeyChecking=accept-new "${VPS_USER}@${VPS_HOST}" bash -s

@@ -55,9 +55,13 @@ sudo sh webmin-setup-repo.sh --force
 sudo apt-get install -y --install-recommends webmin
 
 # 4. Atur firewall UFW
+# Penting: Aplikasi mempercayai header CF-Connecting-IP untuk rate limiting.
+# Untuk mencegah spoofing IP atau akses langsung ke origin VPS, batasi port 80/443 hanya dari rentang IP Cloudflare:
+# https://www.cloudflare.com/ips/ (atau aktifkan Authenticated Origin Pulls di Cloudflare + Caddy).
 sudo ufw allow 22/tcp
-sudo ufw allow 80/tcp
-sudo ufw allow 443/tcp
+for ip in $(curl -fsSL https://www.cloudflare.com/ips-v4) $(curl -fsSL https://www.cloudflare.com/ips-v6); do
+  sudo ufw allow from "$ip" to any port 80,443 proto tcp
+done
 # Opsional: batasi port Webmin 10000 hanya dari IP kamu atau gunakan SSH tunnel
 sudo ufw allow 10000/tcp
 sudo ufw --force enable

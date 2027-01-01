@@ -17,6 +17,8 @@ cdn.{$APP_DOMAIN} {
 	}
 
 	handle @allowed_media {
+		header X-Content-Type-Options nosniff
+		header Content-Security-Policy "default-src 'none'; sandbox"
 		reverse_proxy rustfs:9000 {
 			header_up Host rustfs:9000
 		}

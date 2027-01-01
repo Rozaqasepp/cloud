@@ -87,7 +87,10 @@ export function createStorageService(s3Client, bucket) {
     },
 
     async pingStorage() {
-      await s3Client.send(new HeadBucketCommand({ Bucket: bucket }));
+      await s3Client.send(
+        new HeadBucketCommand({ Bucket: bucket }),
+        { abortSignal: AbortSignal.timeout(3000) },
+      );
     },
   };
 }

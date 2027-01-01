@@ -15,6 +15,7 @@ import { detectImageType } from './utils/imageValidator.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
+const MAX_DESCRIPTION_LENGTH = 2000;
 
 function parseCookies(header) {
   const result = {};
@@ -55,7 +56,12 @@ export function createApp({ config, db, storage, rateLimitMax = 20 }) {
 
   const upload = multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: MAX_PHOTO_BYTES, files: 1 },
+    limits: {
+      fileSize: MAX_PHOTO_BYTES,
+      files: 1,
+      fields: 10,
+      fieldSize: 16 * 1024,
+    },
   });
 
   const submitLimiter = rateLimit({
@@ -144,6 +150,13 @@ export function createApp({ config, db, storage, rateLimitMax = 20 }) {
           form,
         });
       }
+      if (description.length > MAX_DESCRIPTION_LENGTH) {
+        return await renderIndex(res, {
+          status: 400,
+          error: `Deskripsi maksimal ${MAX_DESCRIPTION_LENGTH} karakter.`,
+          form,
+        });
+      }
       if (!req.file?.buffer) {
         return await renderIndex(res, {
           status: 400,
@@ -171,7 +184,9 @@ export function createApp({ config, db, storage, rateLimitMax = 20 }) {
       try {
         await db.createIssue({ title, description, location, photoKey });
       } catch (dbErr) {
-        await storage.deletePhoto(photoKey).catch(() => {});
+        await storage.deletePhoto(photoKey).catch((delErr) => {
+          console.error('[storage] compensating delete failed:', photoKey, delErr);
+        });
         throw dbErr;
       }
 
@@ -260,16 +275,19 @@ export function createApp({ config, db, storage, rateLimitMax = 20 }) {
   });
 
   app.use(async (err, _req, res, _next) => {
-    if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+    if (err instanceof multer.MulterError) {
+      const isTooLarge = err.code === 'LIMIT_FILE_SIZE';
+      const status = isTooLarge ? 413 : 400;
+      const errorMsg = isTooLarge
+        ? 'Ukuran foto melebihi batas maksimal 2 MB.'
+        : 'Unggahan file tidak valid. Pastikan mengirim 1 foto pada kolom yang benar.';
       try {
-        return await renderIndex(res, {
-          status: 413,
-          error: 'Ukuran foto melebihi batas maksimal 2 MB.',
-        });
+        return await renderIndex(res, { status, error: errorMsg });
       } catch {
-        return res.status(413).send('Ukuran foto melebihi batas maksimal 2 MB.');
+        return res.status(status).send(errorMsg);
       }
     }
+    console.error('[server] unhandled error:', err);
     return res.status(500).send('Terjadi kesalahan pada server.');
   });
 

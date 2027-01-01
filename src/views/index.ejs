@@ -22,7 +22,7 @@
         </label>
         <label>
           Deskripsi Singkat
-          <textarea name="description" rows="3" required placeholder="Jelaskan kendala secara singkat"><%= form?.description || '' %></textarea>
+          <textarea name="description" rows="3" maxlength="2000" required placeholder="Jelaskan kendala secara singkat"><%= form?.description || '' %></textarea>
         </label>
         <label>
           Foto Bukti (JPEG, PNG, atau WebP — Maksimal 2 MB)

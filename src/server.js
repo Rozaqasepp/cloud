@@ -1,10 +1,9 @@
-import pg from 'pg';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
-import { createDbService } from './services/db.js';
+import { createDbPool, createDbService } from './services/db.js';
 import { createS3Client, createStorageService } from './services/storage.js';
 import { createApp } from './app.js';
-
-const { Pool } = pg;
 
 async function withRetry(fn, label, attempts = 5, delayMs = 2000) {
   for (let i = 1; i <= attempts; i++) {
@@ -18,9 +17,44 @@ async function withRetry(fn, label, attempts = 5, delayMs = 2000) {
   }
 }
 
+/**
+ * Create a re-entry-safe graceful shutdown handler for HTTP, DB pool, and S3 client.
+ */
+export function createShutdownHandler({
+  server,
+  pool,
+  s3,
+  exit = process.exit,
+  timeoutMs = 10000,
+}) {
+  let shuttingDown = false;
+
+  return () => {
+    if (shuttingDown) return Promise.resolve();
+    shuttingDown = true;
+
+    const timer = setTimeout(() => {
+      console.error('[shutdown] forced exit after timeout');
+      exit(1);
+    }, timeoutMs);
+    timer.unref?.();
+
+    return new Promise((resolve) => {
+      server.close(async () => {
+        clearTimeout(timer);
+        await pool.end().catch((err) => console.error('[shutdown] pool.end error:', err));
+        s3?.destroy?.();
+        exit(0);
+        resolve();
+      });
+      server.closeIdleConnections?.();
+    });
+  };
+}
+
 async function main() {
   const config = loadConfig();
-  const pool = new Pool({ connectionString: config.databaseUrl });
+  const pool = createDbPool(config.databaseUrl);
   const db = createDbService(pool);
   const s3 = createS3Client(config);
   const storage = createStorageService(s3, config.s3Bucket);
@@ -33,18 +67,17 @@ async function main() {
     console.log(`[server] listening on port ${config.port}`);
   });
 
-  const shutdown = () => {
-    server.close(async () => {
-      await pool.end().catch(() => {});
-      process.exit(0);
-    });
-  };
-
+  const shutdown = createShutdownHandler({ server, pool, s3 });
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
 }
 
-main().catch((err) => {
-  console.error('[startup] fatal error:', err);
-  process.exit(1);
-});
+const isEntrypoint =
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isEntrypoint) {
+  main().catch((err) => {
+    console.error('[startup] fatal error:', err);
+    process.exit(1);
+  });
+}

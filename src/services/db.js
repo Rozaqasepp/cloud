@@ -1,4 +1,23 @@
+import pg from 'pg';
+
+const { Pool } = pg;
+
 export const ALLOWED_STATUSES = ['Menunggu', 'Diproses', 'Selesai'];
+
+/**
+ * Create a PostgreSQL connection pool with explicit timeouts and error handler.
+ */
+export function createDbPool(connectionString) {
+  const pool = new Pool({
+    connectionString,
+    connectionTimeoutMillis: 3000,
+    query_timeout: 5000,
+  });
+  pool.on('error', (err) => {
+    console.error('[db] pool error:', err);
+  });
+  return pool;
+}
 
 /**
  * Create PostgreSQL data access functions backed by a pg.Pool instance.
