@@ -59,3 +59,42 @@ describe('Container & Reverse Proxy Infrastructure', () => {
     assert.match(caddyfile, /tls \/certs\/origin\.pem \/certs\/origin\.key/);
   });
 });
+
+describe('CI/CD Workflow & VPS Runbook', () => {
+  it('.github/workflows/deploy.yml tests, pushes to GHCR, and deploys app/Caddyfile without overwriting .env or compose.data.yml', async () => {
+    const workflow = await readRootFile('.github/workflows/deploy.yml');
+    assert.match(workflow, /branches:\s*\[main\]|-\s*main/);
+    assert.match(workflow, /npm ci/);
+    assert.match(workflow, /npm test/);
+    assert.match(workflow, /ghcr\.io/);
+    assert.match(workflow, /VPS_HOST/);
+    assert.match(workflow, /VPS_USER/);
+    assert.match(workflow, /VPS_SSH_KEY/);
+    assert.match(workflow, /compose\.app\.yml/);
+    assert.match(workflow, /Caddyfile/);
+    assert.match(workflow, /docker compose -f compose\.app\.yml pull app/);
+    assert.match(workflow, /docker compose -f compose\.app\.yml up -d app caddy/);
+    assert.match(workflow, /\/health/);
+    assert.doesNotMatch(workflow, /scp.*\.env\b/i);
+    assert.doesNotMatch(workflow, /scp.*compose\.data\.yml/i);
+  });
+
+  it('README.md documents DigitalPlat/Cloudflare, Ubuntu/swap/Webmin, compose.data.yml, secrets, and all 4 UAS demo proofs', async () => {
+    const readme = await readRootFile('README.md');
+    assert.match(readme, /qzz\.io/);
+    assert.match(readme, /Full \(strict\)/i);
+    assert.match(readme, /Origin Certificate/i);
+    assert.match(readme, /Ubuntu 24\.04/i);
+    assert.match(readme, /swap/i);
+    assert.match(readme, /Webmin/i);
+    assert.match(readme, /10000/);
+    assert.match(readme, /docker network create tracker_net/);
+    assert.match(readme, /compose\.data\.yml/);
+    assert.match(readme, /VPS_HOST/);
+    assert.match(readme, /VPS_SSH_KEY/);
+    assert.match(readme, /docker compose -f compose\.app\.yml down/);
+    assert.match(readme, /docker stats/);
+    assert.match(readme, /free -h/);
+    assert.match(readme, /cdn\./);
+  });
+});
