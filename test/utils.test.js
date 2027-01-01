@@ -1,0 +1,101 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { loadConfig } from '../src/config.js';
+import { detectImageType } from '../src/utils/imageValidator.js';
+import {
+  ADMIN_COOKIE_NAME,
+  verifyAdminCredentials,
+  signSessionCookie,
+  verifySessionCookie,
+} from '../src/utils/authCookie.js';
+
+describe('loadConfig', () => {
+  it('parses required env vars and strips trailing slash from URLs', () => {
+    const cfg = loadConfig({
+      PORT: '3000',
+      TRUST_PROXY: '1',
+      NODE_ENV: 'production',
+      APP_BASE_URL: 'https://app.demo.qzz.io/',
+      PUBLIC_STORAGE_BASE_URL: 'https://cdn.demo.qzz.io/',
+      DATABASE_URL: 'postgres://u:p@postgres:5432/db',
+      S3_ENDPOINT: 'http://rustfs:9000',
+      S3_REGION: 'us-east-1',
+      S3_BUCKET: 'issues',
+      S3_ACCESS_KEY: 'key',
+      S3_SECRET_KEY: 'secret',
+      ADMIN_USERNAME: 'admin',
+      ADMIN_PASSWORD: 'strongpassword',
+      COOKIE_SECRET: 'a'.repeat(32),
+    });
+    assert.equal(cfg.port, 3000);
+    assert.equal(cfg.trustProxy, 1);
+    assert.equal(cfg.isProd, true);
+    assert.equal(cfg.appBaseUrl, 'https://app.demo.qzz.io');
+    assert.equal(cfg.publicStorageBaseUrl, 'https://cdn.demo.qzz.io');
+  });
+
+  it('throws if COOKIE_SECRET is shorter than 32 chars', () => {
+    assert.throws(
+      () =>
+        loadConfig({
+          DATABASE_URL: 'postgres://u:p@postgres:5432/db',
+          S3_ENDPOINT: 'http://rustfs:9000',
+          S3_ACCESS_KEY: 'key',
+          S3_SECRET_KEY: 'secret',
+          ADMIN_USERNAME: 'admin',
+          ADMIN_PASSWORD: 'strongpassword',
+          COOKIE_SECRET: 'short',
+        }),
+      /COOKIE_SECRET/,
+    );
+  });
+
+  it('throws if required env vars are missing', () => {
+    assert.throws(() => loadConfig({ COOKIE_SECRET: 'a'.repeat(32) }), /DATABASE_URL/);
+  });
+});
+
+describe('detectImageType', () => {
+  it('detects JPEG, PNG, and WebP magic bytes', () => {
+    assert.deepEqual(detectImageType(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00])), {
+      ext: 'jpg',
+      mime: 'image/jpeg',
+    });
+    assert.deepEqual(
+      detectImageType(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+      { ext: 'png', mime: 'image/png' },
+    );
+    const webp = Buffer.from('524946460000000057454250', 'hex');
+    assert.deepEqual(detectImageType(webp), { ext: 'webp', mime: 'image/webp' });
+  });
+
+  it('rejects SVG/HTML and short/unknown buffers', () => {
+    assert.equal(detectImageType(Buffer.from('<svg onload=alert(1)>')), null);
+    assert.equal(detectImageType(Buffer.from('<html>')), null);
+    assert.equal(detectImageType(Buffer.from([0xff, 0xd8])), null);
+    assert.equal(detectImageType(null), null);
+  });
+});
+
+describe('authCookie', () => {
+  it('exports expected cookie name', () => {
+    assert.equal(ADMIN_COOKIE_NAME, 'tracker_admin');
+  });
+
+  it('handles differing credential lengths safely without throwing', () => {
+    assert.equal(verifyAdminCredentials('admin', 'short', 'admin', 'muchlongerpassword'), false);
+    assert.equal(verifyAdminCredentials('admin', 'exactpass', 'admin', 'exactpass'), true);
+    assert.equal(verifyAdminCredentials('wrong', 'exactpass', 'admin', 'exactpass'), false);
+    assert.equal(verifyAdminCredentials('', '', 'admin', 'exactpass'), false);
+  });
+
+  it('signs, verifies, and rejects tampered or expired tokens', () => {
+    const secret = 'x'.repeat(32);
+    const now = 1_700_000_000_000;
+    const token = signSessionCookie('admin', secret, 3600, now);
+    assert.deepEqual(verifySessionCookie(token, secret, now + 1000), { username: 'admin' });
+    assert.equal(verifySessionCookie(token, secret, now + 3601 * 1000), null);
+    assert.equal(verifySessionCookie(`${token}tamper`, secret, now + 1000), null);
+    assert.equal(verifySessionCookie('', secret, now), null);
+  });
+});

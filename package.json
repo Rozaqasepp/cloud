@@ -1,0 +1,21 @@
+{
+  "name": "mini-issue-tracker",
+  "version": "1.0.0",
+  "description": "Stateless 3-tier Mini Issue Tracker for UAS Cloud Computing",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.750.0",
+    "ejs": "^3.1.10",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "multer": "^2.5.0",
+    "pg": "^8.14.1"
+  }
+}
