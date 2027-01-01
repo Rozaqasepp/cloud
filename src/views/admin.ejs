@@ -1,0 +1,64 @@
+<%- include('partials/header', { title: 'Panel Admin' }) %>
+
+<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;">
+  <h2 style="margin:0;">Panel Admin (<%= adminUsername %>)</h2>
+  <form action="/admin/logout" method="POST" style="margin:0;">
+    <button type="submit" class="secondary outline">Keluar</button>
+  </form>
+</div>
+
+<% if (issues.length === 0) { %>
+  <p>Tidak ada laporan untuk dikelola.</p>
+<% } else { %>
+  <figure>
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Foto</th>
+          <th>Laporan</th>
+          <th>Status</th>
+          <th>Hapus</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% for (const issue of issues) { %>
+          <tr>
+            <td>#<%= issue.id %></td>
+            <td>
+              <a href="<%= publicStorageBaseUrl %>/<%= issue.photo_key %>" target="_blank">
+                <img
+                  src="<%= publicStorageBaseUrl %>/<%= issue.photo_key %>"
+                  alt="Bukti #<%= issue.id %>"
+                  style="width:72px;height:54px;object-fit:cover;border-radius:4px;"
+                />
+              </a>
+            </td>
+            <td>
+              <strong><%= issue.title %></strong><br />
+              <small>Lokasi: <%= issue.location %></small><br />
+              <small><%= issue.description %></small>
+            </td>
+            <td>
+              <form action="/admin/issues/<%= issue.id %>/status" method="POST" style="display:flex;gap:0.4rem;margin:0;">
+                <select name="status" aria-label="Status laporan #<%= issue.id %>" style="margin:0;">
+                  <% for (const st of allowedStatuses) { %>
+                    <option value="<%= st %>" <%= issue.status === st ? 'selected' : '' %>><%= st %></option>
+                  <% } %>
+                </select>
+                <button type="submit" style="margin:0;width:auto;">Simpan</button>
+              </form>
+            </td>
+            <td>
+              <form action="/admin/issues/<%= issue.id %>/delete" method="POST" style="margin:0;">
+                <button type="submit" class="secondary" style="margin:0;width:auto;">Hapus</button>
+              </form>
+            </td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </figure>
+<% } %>
+
+<%- include('partials/footer') %>
